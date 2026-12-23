@@ -15,7 +15,7 @@
   "domain": [
     "ref modes: change-refs-to-local, change-refs-to-git-feature-branch, change-refs-to-pub-dev, via pubspec_overrides.yaml and pnpm-workspace.yaml",
     "override scope: every workspace project reached, also through non-ticket packages read from the gg ocean (dev deps of the root only); embedded packages such as example/ as pub workspace members",
-    "checks and helpers: unlocalized-refs, ref versions, publish_to backups",
+    "checks and helpers: unlocalized-refs, ref versions of a project and its pub workspace members, publish_to backups",
   ],
 
   // The repos this one depends on and the repos depending on it.

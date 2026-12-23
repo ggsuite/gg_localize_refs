@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:gg_args/gg_args.dart';
 import 'package:gg_console_colors/gg_console_colors.dart';
+import 'package:gg_localize_refs/src/backend/dependency_declaration.dart';
 import 'package:gg_localize_refs/src/backend/languages/dart_language.dart';
 import 'package:gg_localize_refs/src/backend/languages/project_language.dart';
 // ignore: lines_longer_than_80_chars
@@ -22,8 +23,9 @@ import 'package:gg_publish/gg_publish.dart';
 
 // #############################################################################
 /// Command that sets the version/spec of a dependency in pubspec.yaml
-/// or package.json. Operates directly on the manifest in the input
-/// directory; does not traverse a workspace.
+/// or package.json. Operates on the manifests in the input directory and on
+/// the members of its pub workspace, such as `example/`; does not touch other
+/// projects.
 class SetRefVersion extends DirCommand<dynamic> {
   /// Constructor.
   SetRefVersion({required super.ggLog})
@@ -64,71 +66,36 @@ class SetRefVersion extends DirCommand<dynamic> {
     }
 
     try {
-      // A cross-language bridge carries both a pubspec.yaml and a
-      // package.json. Update the dependency in EVERY manifest that declares
-      // it, not just the one Utils.findLanguage would pick. A single-language
-      // repo is handled exactly as before (one manifest).
-      final languages = <ProjectLanguage>[
-        DartProjectLanguage(),
-        TypeScriptProjectLanguage(),
-      ].where((l) => l.isProjectRoot(directory)).toList();
-
-      if (languages.isEmpty) {
-        // Reproduce the original "manifest not found" error.
-        Utils.findLanguage(directory);
-      }
-
-      var found = false;
-      var changed = false;
-      for (final language in languages) {
-        final manifest = await language.readManifest(directory);
-        final reference = language.findDependency(
-          manifest.parsed,
-          dependencyName,
-        );
-        if (reference == null) {
-          continue;
-        }
-        found = true;
-
-        // Preserve the constraint operator the dependency is currently
-        // declared with (`^`, `~`, or exact) when [newVersion] is a bare
-        // version number. During a publish the refs were just unlocalized
-        // back to their original spec, so the user's chosen style is
-        // reapplied to the bumped version. An explicit operator/range in
-        // [newVersion] always wins.
-        final effectiveVersion = _bumpVersionPreservingOperator(
-          reference.value,
-          newVersion,
-        );
-
-        final replacement = await _buildReplacement(
-          language: language,
-          workspaceDirectory: directory,
-          dependencyName: dependencyName,
-          oldDependency: reference.value,
-          newVersion: effectiveVersion,
-        );
-
-        final updated = language
-            .replaceDependencyInContent(
-              manifestContent: manifest.content,
-              reference: reference,
-              newValue: replacement,
-            )
-            .trim();
-
-        if (updated == manifest.content) {
-          continue;
-        }
-        manifest.file.writeAsStringSync(updated);
-        changed = true;
-      }
-
-      if (!found) {
+      // Update the dependency in EVERY manifest that declares it: both
+      // manifests of a cross-language bridge and the members of the pub
+      // workspace, which pub resolves together with the project.
+      final declarations = await DependencyDeclaration.findAll(
+        directory: directory,
+        dependencyName: dependencyName,
+      );
+      if (declarations.isEmpty) {
         throw Exception('Dependency $dependencyName not found.');
       }
-      if (!changed) {
+
+      // Compute all edits before writing the first one, so an error leaves
+      // every manifest as it was.
+      final edits = <File, String>{};
+      for (final declaration in declarations) {
+        final content = declaration.manifest.content;
+        final updated = await _updatedContent(
+          declaration: declaration,
+          workspaceDirectory: directory,
+          newVersion: newVersion,
+        );
+        if (updated != content) {
+          edits[declaration.manifest.file] = updated;
+        }
+      }
+
+      for (final MapEntry(key: file, value: content) in edits.entries) {
+        file.writeAsStringSync(content);
+      }
+      if (edits.isEmpty) {
         ggLog?.call(yellow('No files were changed.'));
       }
     } catch (e) {
@@ -136,6 +103,49 @@ class SetRefVersion extends DirCommand<dynamic> {
     }
   }
 
+  // ...........................................................................
+  /// Returns the content of the manifest of [declaration] with the dependency
+  /// set to [newVersion].
+  Future<String> _updatedContent({
+    required DependencyDeclaration declaration,
+    required Directory workspaceDirectory,
+    required String newVersion,
+  }) async {
+    final DependencyDeclaration(:language, :manifest, :reference) = declaration;
+
+    // Preserve the constraint operator the dependency is currently
+    // declared with (`^`, `~`, or exact) when [newVersion] is a bare
+    // version number. During a publish the refs were just unlocalized
+    // back to their original spec, so the user's chosen style is
+    // reapplied to the bumped version. An explicit operator/range in
+    // [newVersion] always wins.
+    final effectiveVersion = _bumpVersionPreservingOperator(
+      reference.value,
+      newVersion,
+    );
+
+    final replacement = await _buildReplacement(
+      language: language,
+      workspaceDirectory: workspaceDirectory,
+      dependencyName: reference.name,
+      oldDependency: reference.value,
+      newVersion: effectiveVersion,
+    );
+
+    final updated = language
+        .replaceDependencyInContent(
+          manifestContent: manifest.content,
+          reference: reference,
+          newValue: replacement,
+        )
+        .trim();
+
+    return manifest.content.endsWith('\n')
+        ? Utils.withTrailingNewline(updated)
+        : updated;
+  }
+
+  // ...........................................................................
   /// Applies the version number of [newVersion] while keeping the operator the
   /// dependency currently uses. If [newVersion] already carries an operator or
   /// range (anything not starting with a digit) it is returned unchanged.

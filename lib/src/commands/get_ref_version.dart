@@ -8,15 +8,13 @@ import 'dart:io';
 
 import 'package:gg_args/gg_args.dart';
 import 'package:gg_console_colors/gg_console_colors.dart';
-import 'package:gg_localize_refs/src/backend/languages/dart_language.dart';
-import 'package:gg_localize_refs/src/backend/languages/project_language.dart';
-import 'package:gg_localize_refs/src/backend/languages/typescript_language.dart';
-import 'package:gg_localize_refs/src/backend/utils.dart';
+import 'package:gg_localize_refs/src/backend/dependency_declaration.dart';
 import 'package:gg_log/gg_log.dart';
 
 // #############################################################################
 /// Command that reads the current version/spec of a dependency from
-/// pubspec.yaml or package.json.
+/// pubspec.yaml or package.json, falling back to the members of the pub
+/// workspace, such as `example/`.
 class GetRefVersion extends DirCommand<dynamic> {
   /// Constructor.
   GetRefVersion({required super.ggLog})
@@ -43,34 +41,18 @@ class GetRefVersion extends DirCommand<dynamic> {
     }
 
     try {
-      // A cross-language hybrid carries both a pubspec.yaml and a
-      // package.json. Look the dependency up in EVERY manifest of the repo,
-      // not just the one Utils.findLanguage would pick — that one is Dart
-      // whenever a pubspec exists, so an npm dependency of a hybrid came back
-      // as »not found« and its version was never propagated. Mirrors what
-      // SetRefVersion already does; a single-language repo is unaffected.
-      final languages = <ProjectLanguage>[
-        DartProjectLanguage(),
-        TypeScriptProjectLanguage(),
-      ].where((l) => l.isProjectRoot(directory)).toList();
+      // Look the dependency up in EVERY manifest SetRefVersion updates: both
+      // manifests of a cross-language hybrid, then the members of the pub
+      // workspace. A dependency only `example/` declares is found there.
+      final declaration = (await DependencyDeclaration.findAll(
+        directory: directory,
+        dependencyName: dependencyName,
+      )).firstOrNull;
 
-      if (languages.isEmpty) {
-        // Reproduce the original "manifest not found" error.
-        Utils.findLanguage(directory);
-      }
-
-      for (final language in languages) {
-        final manifest = await language.readManifest(directory);
-
-        final reference = language.findDependency(
-          manifest.parsed,
-          dependencyName,
+      if (declaration != null) {
+        final result = declaration.language.stringifyDependencyForReading(
+          declaration.reference.value,
         );
-        if (reference == null) {
-          continue;
-        }
-
-        final result = language.stringifyDependencyForReading(reference.value);
         ggLog?.call(result);
         return result;
       }

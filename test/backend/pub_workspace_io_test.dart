@@ -69,6 +69,55 @@ void main() {
   }
 
   group('PubWorkspaceIo', () {
+    group('members()', () {
+      /// The members of [projectDir], relative to it.
+      List<String> members() => <String>[
+        for (final dir in io.members(projectDir))
+          p.posix.joinAll(p.split(p.relative(dir.path, from: projectDir.path))),
+      ];
+
+      test('is empty without a workspace list', () {
+        write('pubspec.yaml', rootPubspec());
+        write('example/pubspec.yaml', memberPubspec());
+
+        expect(members(), isEmpty);
+      });
+
+      test('expands glob patterns and nested workspaces', () {
+        write(
+          'pubspec.yaml',
+          rootPubspec(extra: 'workspace:\n  - ./example\n  - packages/*\n'),
+        );
+        write(
+          'example/pubspec.yaml',
+          memberPubspec(extra: 'workspace:\n  - nested\n'),
+        );
+        write('example/nested/pubspec.yaml', memberPubspec());
+        write('packages/a/pubspec.yaml', memberPubspec());
+        write('packages/b/pubspec.yaml', memberPubspec());
+        // Matches the pattern, but is no package.
+        write('packages/notes/README.md', '# Notes\n');
+        // A package no entry names.
+        write('tool/pubspec.yaml', memberPubspec());
+
+        expect(members(), <String>[
+          'example',
+          'example/nested',
+          'packages/a',
+          'packages/b',
+        ]);
+      });
+
+      test('leaves out entries that do not exist', () {
+        write(
+          'pubspec.yaml',
+          rootPubspec(extra: 'workspace:\n  - example\n  - packages/*\n'),
+        );
+
+        expect(members(), isEmpty);
+      });
+    });
+
     group('embeddedPackages()', () {
       test('finds packages that depend on the project through a path', () {
         write('example/pubspec.yaml', memberPubspec());

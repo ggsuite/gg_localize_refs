@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 5.4.1 - 2026-12-23
 
 ### Changed
 
 - Upgrade the SDK, the dependencies and the DNA
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Set ref versions in pub workspace members too
 
 ## 5.4.0 - 2026-11-14
 

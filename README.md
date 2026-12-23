@@ -71,6 +71,13 @@ override. Unlike the overrides this is a permanent change of the repository:
 `change-refs-to-pub-dev` keeps it, because it holds for published refs just as
 well. Pub replaces the lock file of the member by the one of the project.
 
+Because pub resolves the members together with the project, their version
+constraints have to agree. `set-ref-version` therefore sets the new version in
+every member that declares the dependency as well, each with its own operator
+and `tag_pattern`. A member without the dependency, or with `any`, a `path:` or
+an `sdk:` instead of a version, stays as it is. `get-ref-version` also finds a
+dependency only a member declares.
+
 An embedded package is left alone, with a warning, when joining would break
 its resolution: an SDK constraint that allows Dart below 3.6, a `resolution`
 other than `workspace`, a Flutter app inside a package that does not depend on
