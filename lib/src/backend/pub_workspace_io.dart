@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:gg_localize_refs/src/backend/pubspec_overrides_io.dart';
 import 'package:gg_localize_refs/src/backend/utils.dart';
 import 'package:glob/glob.dart';
+import 'package:glob/list_local_fs.dart';
 import 'package:path/path.dart' as p;
 import 'package:pub_semver/pub_semver.dart';
 import 'package:yaml/yaml.dart';
@@ -127,6 +128,37 @@ class PubWorkspaceIo {
 
     result.sort((a, b) => a.directory.path.compareTo(b.directory.path));
     return result;
+  }
+
+  // ...........................................................................
+  /// Returns the directories of the packages that share the resolution of
+  /// [projectDir]: the entries of its `workspace` list, glob patterns expanded,
+  /// and those of the members' own lists. Sorted by path.
+  ///
+  /// Entries without a `pubspec.yaml` are left out.
+  List<Directory> members(Directory projectDir) {
+    final result = <String, Directory>{};
+    final pending = <Directory>[projectDir];
+
+    while (pending.isNotEmpty) {
+      final dir = pending.removeLast();
+      final pubspec = _parseMap(_pubspecFile(dir).readAsStringSync());
+      for (final entry in _workspaceEntries(pubspec)) {
+        // The entries match posix paths on every platform, but a glob lists
+        // files only in the style of the platform it runs on.
+        for (final match in Glob(entry.pattern).listSync(root: dir.path)) {
+          final member = Directory(p.normalize(match.path));
+          if (_pubspecFile(member).existsSync() &&
+              !p.equals(member.path, projectDir.path) &&
+              !result.containsKey(member.path)) {
+            result[member.path] = member;
+            pending.add(member);
+          }
+        }
+      }
+    }
+
+    return result.values.toList()..sort((a, b) => a.path.compareTo(b.path));
   }
 
   // ...........................................................................
@@ -290,6 +322,10 @@ class PubWorkspaceIo {
     }
     return Utils.withTrailingNewline(editor.toString());
   }
+
+  // ...........................................................................
+  /// Returns the `pubspec.yaml` of [dir].
+  File _pubspecFile(Directory dir) => File(p.join(dir.path, 'pubspec.yaml'));
 
   // ...........................................................................
   /// Returns the entries of the `workspace` list of [pubspec] as globs -

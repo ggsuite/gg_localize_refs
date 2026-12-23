@@ -352,6 +352,27 @@ void main() {
         expect(messages.last.trim(), '^1.0.0');
       });
 
+      test('finds a dependency only a workspace member declares', () async {
+        final d = Directory(join(dWorkspace.path, 'app'));
+        await createDirs(<Directory>[d]);
+        File(join(d.path, 'pubspec.yaml')).writeAsStringSync(
+          'name: app\nversion: 1.0.0\nworkspace:\n  - example\n',
+        );
+        File(join(d.path, 'example', 'pubspec.yaml'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync(
+            'name: app_example\nresolution: workspace\n'
+            'dependencies:\n  app:\n    path: ..\n  dep: ^3.0.1\n',
+          );
+
+        Future<String?> read(String ref) =>
+            GetRefVersion(ggLog: messages.add).get(directory: d, ref: ref);
+
+        expect(await read('dep'), '^3.0.1');
+        // The path of the example to its project is no version.
+        expect(await read('app'), isNull);
+      });
+
       test('reports a dependency that is in neither manifest', () async {
         final d = Directory(join(dWorkspace.path, 'hybrid2'));
         await createDirs(<Directory>[d]);

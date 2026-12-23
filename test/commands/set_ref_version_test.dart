@@ -272,6 +272,153 @@ void main() {
       });
     });
 
+    group('updates the members of the pub workspace', () {
+      late Directory root;
+      late Directory dep;
+
+      /// Writes the pubspec of the package at [relative] below [root].
+      File writePubspec(String relative, String content) =>
+          File(join(root.path, relative, 'pubspec.yaml'))
+            ..createSync(recursive: true)
+            ..writeAsStringSync(content);
+
+      /// The pubspec of the root with [members] and [dependencies].
+      String rootPubspec({
+        String members = '  - example\n',
+        String dependencies = '  dep: ^3.0.1\n',
+      }) =>
+          'name: app\nversion: 1.0.0\n'
+          'workspace:\n$members'
+          'dependencies:\n$dependencies';
+
+      /// The pubspec of a member with [dependencies].
+      String memberPubspec(String dependencies) =>
+          'name: app_example\npublish_to: none\nresolution: workspace\n'
+          'dependencies:\n$dependencies';
+
+      /// Sets the version of dep in [root].
+      Future<void> setDep(String version) => runner.run(<String>[
+        'set-ref-version',
+        '--input',
+        root.path,
+        '--ref',
+        'dep',
+        '--version',
+        version,
+      ]);
+
+      setUp(() async {
+        root = Directory(join(dWorkspace.path, 'app'));
+        dep = Directory(join(dWorkspace.path, 'dep'));
+        await createDirs(<Directory>[root, dep]);
+        // Never published, so the refs are git blocks without a lookup of
+        // the registry deciding the outcome.
+        File(join(dep.path, 'pubspec.yaml'))
+            .writeAsStringSync('name: dep\nversion: 4.0.0\npublish_to: none\n');
+      });
+
+      test('on a major bump, each with its own operator', () async {
+        final rootFile = writePubspec(
+          '.',
+          rootPubspec(members: '  - example\n  - packages/*\n'),
+        );
+        final example = writePubspec(
+          'example',
+          memberPubspec('  dep: ^3.0.1\n'),
+        );
+        final tilde = writePubspec(
+          'packages/tilde',
+          memberPubspec('  dep: ~3.0.1\n'),
+        );
+        final exact = writePubspec(
+          'packages/exact',
+          memberPubspec('  dep: 3.0.1\n'),
+        );
+
+        await setDep('4.0.0');
+
+        expect(rootFile.readAsStringSync(), contains('version: ^4.0.0\n'));
+        expect(example.readAsStringSync(), contains('version: ^4.0.0\n'));
+        expect(tilde.readAsStringSync(), contains('version: ~4.0.0\n'));
+        expect(exact.readAsStringSync(), contains('version: 4.0.0\n'));
+      });
+
+      test('and keeps their tag_pattern', () async {
+        writePubspec('.', rootPubspec());
+        final example = writePubspec(
+          'example',
+          memberPubspec(
+            '  dep:\n'
+            '    git:\n'
+            '      url: git@github.com:user/dep.git\n'
+            '      tag_pattern: "{{version}}"\n'
+            '    version: ^3.0.1\n',
+          ),
+        );
+
+        await setDep('4.0.0');
+
+        final content = example.readAsStringSync();
+        expect(content, contains('tag_pattern: "{{version}}"'));
+        expect(content, contains('version: ^4.0.0'));
+      });
+
+      test('when only a member declares the dependency', () async {
+        final rootContent = rootPubspec(dependencies: '  path: ^1.9.0\n');
+        final rootFile = writePubspec('.', rootContent);
+        final example = writePubspec(
+          'example',
+          memberPubspec('  dep: ^3.0.1\n'),
+        );
+
+        await setDep('4.0.0');
+
+        expect(rootFile.readAsStringSync(), rootContent);
+        expect(example.readAsStringSync(), contains('version: ^4.0.0'));
+      });
+
+      test('and leaves members without a version of it untouched', () async {
+        writePubspec('.', rootPubspec(members: '  - packages/*\n'));
+        final contents = <String, String>{
+          'packages/without': memberPubspec('  path: ^1.9.0\n'),
+          'packages/any': memberPubspec('  dep: any\n'),
+          'packages/empty': memberPubspec('  dep:\n'),
+          'packages/path': memberPubspec('  dep:\n    path: ../dep\n'),
+        };
+        final files = <String, File>{
+          for (final MapEntry(:key, :value) in contents.entries)
+            key: writePubspec(key, value),
+        };
+
+        await setDep('4.0.0');
+
+        for (final MapEntry(:key, value: file) in files.entries) {
+          expect(file.readAsStringSync(), contents[key], reason: key);
+        }
+      });
+
+      test('but not packages outside the workspace list', () async {
+        writePubspec('.', rootPubspec());
+        writePubspec('example', memberPubspec('  dep: ^3.0.1\n'));
+        final content = memberPubspec('  dep: ^3.0.1\n');
+        final fixture = writePubspec('test/fixture', content);
+
+        await setDep('4.0.0');
+
+        expect(fixture.readAsStringSync(), content);
+      });
+
+      test('or no manifest at all when one of them fails', () async {
+        final rootContent = rootPubspec();
+        final rootFile = writePubspec('.', rootContent);
+        writePubspec('example', 'no map');
+
+        await expectLater(setDep('4.0.0'), throwsA(isA<Exception>()));
+
+        expect(rootFile.readAsStringSync(), rootContent);
+      });
+    });
+
     group('should succeed', () {
       test(
         'replace scalar with pub.dev scalar when dependency is published',

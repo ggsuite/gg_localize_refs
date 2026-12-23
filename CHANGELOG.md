@@ -6,6 +6,11 @@
 
 - Upgrade the SDK, the dependencies and the DNA
 - Upgrade the SDK and the DNA and run migrate_doc_structure.dart
+- Set ref versions in pub workspace members too
+
+set-ref-version updates every member that declares the dependency
+get-ref-version finds a dependency only a member declares
+Write no manifest when one of them cannot be updated
 
 ## 5.4.0 - 2026-11-14
 
